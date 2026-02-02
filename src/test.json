@@ -1,0 +1,50 @@
+{
+  "nodes": [
+    {
+      "id": "myPage",
+      "type": "text",
+      "x": 658,
+      "y": 120,
+      "width": 200,
+      "height": 200,
+      "text": "Text goes here..."
+    },
+    {
+      "id": "myMLP",
+      "type": "model",
+      "x": 336,
+      "y": 36,
+      "width": 182,
+      "height": 168
+    },
+    {
+      "id": "logo",
+      "type": "text",
+      "x": -89,
+      "y": 138,
+      "width": 176,
+      "height": 68,
+      "text": "logo.svg"
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-myPage-myMLP",
+      "fromNode": "myPage",
+      "fromSide": "right",
+      "fromEnd": "none",
+      "toNode": "myMLP",
+      "toSide": "left",
+      "toEnd": "arrow"
+    },
+    {
+      "id": "edge-logo-myPage",
+      "fromNode": "logo",
+      "fromSide": "right",
+      "fromEnd": "none",
+      "toNode": "myPage",
+      "toSide": "left",
+      "toEnd": "arrow"
+    }
+  ]
+}
