@@ -1,38 +1,23 @@
 import data from "./test.json" with {type: "json"}
 import { assertCanvas } from "./canvasValidation.js";
 import type { Canvas, Node } from "./canvasValidation.js";
+import { Mode, queryTypedElement, clamp } from "./util.js"
+import type {Vec2} from "./util.js"
+import { Camera2D } from "./camera.js";
 
 // Validate imported json data
 const canvas: unknown = data;
 assertCanvas(canvas);
 
-// Types
-type Point = {
-  x: number;
-  y: number;
-};
-
-enum Mode {
-  Idle = "IDLE",
-  DraggingNode = "DRAGGING_NODE",
-}
-
-// Helpers
-function queryTypedElement<T extends HTMLElement>(
-  parent: ParentNode,
-  selector: string,
-  ctor: {new (...args: any[]): T}): T {
-    const el = parent.querySelector(selector);
-    if (!el) throw new Error(`query for ${selector} returned no matching element`);
-    if (!(el instanceof ctor)) throw new Error(`found ${selector} is not a ${ctor.name}`);
-    return el;
-}
-
-// Initialize globals
+// Initialize state globals
 let mode = Mode.Idle;
 let selectedId: string | null = null;
-let dragOffset: Point = {x: 0, y: 0};
+let dragOffset: Vec2 = {x: 0, y: 0};
+let panOffset: Vec2 = {x: 0, y: 0};
 const app = queryTypedElement(document, "#app", HTMLElement);
+const world = queryTypedElement(app, "#world", HTMLElement);
+const camera = new Camera2D(world);
+camera.apply();
 
 // Event handlers
 function handlePointerDown(e: PointerEvent): void {
@@ -48,24 +33,37 @@ function handlePointerDown(e: PointerEvent): void {
     if (!nodeId) throw new Error("Node element has no id.");
     mode = Mode.DraggingNode;
     selectedId = nodeId;
-    dragOffset.x = e.clientX - nodeEl.offsetLeft;
-    dragOffset.y = e.clientY - nodeEl.offsetTop;
+    const nodeElBBOX = nodeEl.getBoundingClientRect();
+    dragOffset.x = e.clientX - nodeElBBOX.left;
+    dragOffset.y = e.clientY - nodeElBBOX.top;
     eventTarget.style.cursor = "grabbing";
     const innerNodeEl = queryTypedElement(nodeEl, ".inner-node", HTMLElement);
     innerNodeEl.style.borderWidth = "3px";
     innerNodeEl.style.borderColor = "#000000";
   }
+  else {
+    mode = Mode.Panning;
+    camera.startPan();
+    panOffset.x = e.clientX;
+    panOffset.y = e.clientY;
+    app.style.cursor = "grabbing";
+  }
 }
 
 function handlePointerUp(e: PointerEvent): void {
   // Stop dragging the active node
-  if (mode === Mode.DraggingNode) {
-    const nodeEl = queryTypedElement(app, `.node[data-id="${selectedId}"]`, HTMLElement);
-    const nodeTitleEl = queryTypedElement(nodeEl, ".node-title", HTMLElement);
-    const innernodeEl = queryTypedElement(nodeEl, ".inner-node", HTMLElement);
-    nodeTitleEl.style.cursor = "grab";
-    innernodeEl.style.borderWidth = "2px";
-    innernodeEl.style.borderColor = "#959595"
+  switch(mode) {
+    case Mode.DraggingNode:
+      const nodeEl = queryTypedElement(world, `.node[data-id="${selectedId}"]`, HTMLElement);
+      const nodeTitleEl = queryTypedElement(nodeEl, ".node-title", HTMLElement);
+      const innernodeEl = queryTypedElement(nodeEl, ".inner-node", HTMLElement);
+      nodeTitleEl.style.cursor = "grab";
+      innernodeEl.style.borderWidth = "2px";
+      innernodeEl.style.borderColor = "#959595"
+      break;
+    case Mode.Panning:
+      app.style.cursor = "auto";
+      break;
   }
   mode = Mode.Idle;
   selectedId = null;
@@ -76,22 +74,51 @@ function handlePointerMove(e: PointerEvent): void {
     case Mode.Idle:
       return;
     case Mode.DraggingNode:
-      const nodeEl = queryTypedElement(app, `.node[data-id="${selectedId}"]`, HTMLElement);
-      nodeEl.style.left = `${e.clientX - dragOffset.x}px`;
-      nodeEl.style.top = `${e.clientY - dragOffset.y}px`;
+      const nodeEl = queryTypedElement(world, `.node[data-id="${selectedId}"]`, HTMLElement);
+      const newNodePosScreen = {
+        x: e.clientX - dragOffset.x,
+        y: e.clientY - dragOffset.y
+      };
+      const newNodePosWorld = camera.screenToWorld(newNodePosScreen);
+      nodeEl.style.left = `${newNodePosWorld.x}px`;
+      nodeEl.style.top = `${newNodePosWorld.y}px`;
+      break;
+    case Mode.Panning:
+      camera.pan({
+        x: e.clientX - panOffset.x,
+        y: e.clientY - panOffset.y
+      });
       break;
   }
+}
+
+function handleWheel(e: WheelEvent): void {
+  e.preventDefault();
+  if (e.ctrlKey) {
+    const zoomFactor = wheelDeltaToZoomFactor(e);
+    camera.zoomAtPoint({x: e.clientX, y: e.clientY}, zoomFactor);
+  }
+}
+
+function wheelDeltaToZoomFactor(e: WheelEvent) {
+  const intensity = 0.008
+  let delta = e.deltaY;
+  if (e.deltaMode === 1) delta *= 16;
+  else if (e.deltaMode === 2) delta *= 800;
+  // delta = Math.max(-maxStep, Math.min(maxStep, delta));
+  return Math.exp(-delta * intensity);
 }
 
 app.addEventListener("pointerdown", (e) => handlePointerDown(e));
 app.addEventListener("pointerup", (e) => handlePointerUp(e));
 app.addEventListener("pointermove", (e) => handlePointerMove(e));
+app.addEventListener("wheel", (e) => handleWheel(e));
 
+// Create the nodes and edges on the canvas
 function instantiate(canvas: Canvas) {
-  // Create each node
   for (const node of canvas.nodes) {
     const nodeEl = createNodeEl(node);
-    app.appendChild(nodeEl);
+    world.appendChild(nodeEl);
   }
 }
 
@@ -124,6 +151,8 @@ function createNodeEl(node: Node): HTMLElement {
     case "text":
       innernode.contentEditable = "true";
       innernode.innerHTML = node.text;
+      break;
+    case "model":
       break;
   }
   return nodeEl;
